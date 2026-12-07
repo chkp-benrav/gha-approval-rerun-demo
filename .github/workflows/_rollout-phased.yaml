@@ -129,7 +129,7 @@ jobs:
   e2e_tier2:
     name: E2E (Tier 2)
     needs: [in, ca, au, uk, sg]
-    if: &needs_succeeded ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'skipped') && !contains(needs.*.result, 'cancelled') }}
+    if: ${{ !cancelled() && needs.in.result == 'success' && needs.ca.result == 'success' && needs.au.result == 'success' && needs.uk.result == 'success' && needs.sg.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - run: echo "E2E placeholder - passing"
@@ -168,7 +168,7 @@ jobs:
   e2e_tier1:
     name: E2E (Tier 1)
     needs: [eu, us]
-    if: *needs_succeeded
+    if: ${{ !cancelled() && needs.eu.result == 'success' && needs.us.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - run: echo "E2E placeholder - passing"
