@@ -7,6 +7,10 @@ on:
         description: 'Leg that exits 1, as "service / region"'
         type: string
         default: 'svc-b / uk'
+      fail_stage:
+        description: 'Service whose stage job exits 1 (empty for none)'
+        type: string
+        default: ''
 
 jobs:
   rollout:
@@ -18,3 +22,4 @@ jobs:
     with:
       service: ${{ matrix.service }}
       fail_leg: ${{ inputs.fail_leg }}
+      fail_stage: ${{ inputs.fail_stage }}

@@ -9,12 +9,21 @@ on:
       fail_leg:
         type: string
         required: true
+      fail_stage:
+        type: string
+        default: ''
 
 jobs:
   stage:
     runs-on: ubuntu-latest
     steps:
-      - run: echo "stage ${{ inputs.service }}" && sleep 5
+      - name: stage
+        run: |
+          echo "stage ${{ inputs.service }}"
+          sleep 5
+          if [ "${{ inputs.service }}" = "${{ inputs.fail_stage }}" ]; then
+            echo "forced stage failure"; exit 1
+          fi
 
   tier2_gate:
     needs: stage
