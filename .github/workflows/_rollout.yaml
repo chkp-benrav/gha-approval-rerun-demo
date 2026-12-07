@@ -35,7 +35,7 @@ jobs:
         run: |
           echo "${{ inputs.service }} / ${{ matrix.region }}"
           sleep 5
-          if [ "${{ inputs.service }} / ${{ matrix.region }}" = "${{ inputs.fail_leg }}" ]; then
+          if [ "${{ inputs.service }} / ${{ matrix.region }}" = "${{ inputs.fail_leg }}" ] && [ "${{ github.run_attempt }}" = "1" ]; then
             echo "forced failure"; exit 1
           fi
 
