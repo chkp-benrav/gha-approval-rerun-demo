@@ -81,6 +81,7 @@ jobs:
   tier2:
     name: ${{ matrix.service }}
     needs: [list, tier2_gate]
+    if: ${{ !cancelled() && needs.tier2_gate.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -117,6 +118,7 @@ jobs:
   tier1_gate:
     name: Tier 1 Gate
     needs: [tier2_check]
+    if: ${{ !cancelled() && needs.tier2_check.result == 'success' }}
     runs-on: ubuntu-latest
     environment: tier1-approval
     steps:
@@ -125,6 +127,7 @@ jobs:
   tier1:
     name: ${{ matrix.service }}
     needs: [list, tier2_gate, tier1_gate]
+    if: ${{ !cancelled() && needs.tier1_gate.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:

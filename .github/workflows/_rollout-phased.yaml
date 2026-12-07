@@ -19,8 +19,15 @@ on:
         default: all
 
 jobs:
+  prepare:
+    name: Prepare
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "resolve tag for ${{ inputs.service }}"
+
   image:
     name: "Deploying ${{ inputs.service }}:${{ inputs.image_tag }}"
+    needs: [prepare]
     if: ${{ contains(fromJSON('["all","stage"]'), inputs.phase || 'all') }}
     runs-on: ubuntu-latest
     steps:
@@ -28,7 +35,7 @@ jobs:
 
   stg:
     name: Stage
-    needs: [image]
+    needs: [prepare, image]
     runs-on: ubuntu-latest
     steps:
       - name: Deploy staging
@@ -46,15 +53,16 @@ jobs:
   tier2_gate:
     name: Tier 2 Gate
     needs: [e2e]
-    if: ${{ !cancelled() && inputs.target == 'prod' && (inputs.phase == 'tier2' || ((inputs.phase || 'all') == 'all' && needs.e2e.result == 'success')) }}
+    if: ${{ inputs.target == 'prod' && (inputs.phase || 'all') == 'all' }}
     runs-on: ubuntu-latest
-    environment: ${{ (inputs.phase || 'all') == 'all' && 'tier2-approval' || '' }}
+    environment: tier2-approval
     steps:
       - run: echo "Tier 2 released"
 
   in:
     name: India (ap-south-1)
-    needs: [tier2_gate]
+    needs: [prepare, tier2_gate]
+    if: &tier2_region ${{ !cancelled() && needs.prepare.result == 'success' && (inputs.phase == 'tier2' || needs.tier2_gate.result == 'success') }}
     runs-on: ubuntu-latest
     steps:
       - name: Deploy
@@ -64,7 +72,8 @@ jobs:
 
   ca:
     name: Canada (ca-central-1)
-    needs: [tier2_gate]
+    needs: [prepare, tier2_gate]
+    if: *tier2_region
     runs-on: ubuntu-latest
     steps:
       - name: Deploy
@@ -74,7 +83,8 @@ jobs:
 
   au:
     name: Australia (ap-southeast-2)
-    needs: [tier2_gate]
+    needs: [prepare, tier2_gate]
+    if: *tier2_region
     runs-on: ubuntu-latest
     steps:
       - name: Deploy
@@ -84,7 +94,8 @@ jobs:
 
   uk:
     name: United Kingdom (eu-west-2)
-    needs: [tier2_gate]
+    needs: [prepare, tier2_gate]
+    if: *tier2_region
     runs-on: ubuntu-latest
     steps:
       - name: Deploy
@@ -94,7 +105,8 @@ jobs:
 
   sg:
     name: Singapore (ap-southeast-1)
-    needs: [tier2_gate]
+    needs: [prepare, tier2_gate]
+    if: *tier2_region
     runs-on: ubuntu-latest
     steps:
       - name: Deploy
@@ -105,7 +117,8 @@ jobs:
   # Non-blocking: kr is not in e2e_tier2's needs, so a failing Seoul does not block Tier 1.
   kr:
     name: South Korea (ap-northeast-2)
-    needs: [tier2_gate]
+    needs: [prepare, tier2_gate]
+    if: *tier2_region
     runs-on: ubuntu-latest
     steps:
       - name: Deploy
@@ -116,6 +129,7 @@ jobs:
   e2e_tier2:
     name: E2E (Tier 2)
     needs: [in, ca, au, uk, sg]
+    if: &needs_succeeded ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'skipped') && !contains(needs.*.result, 'cancelled') }}
     runs-on: ubuntu-latest
     steps:
       - run: echo "E2E placeholder - passing"
@@ -123,15 +137,16 @@ jobs:
   tier1_gate:
     name: Tier 1 Gate
     needs: [e2e_tier2]
-    if: ${{ !cancelled() && (inputs.phase == 'tier1' || ((inputs.phase || 'all') == 'all' && needs.e2e_tier2.result == 'success')) }}
+    if: ${{ (inputs.phase || 'all') == 'all' }}
     runs-on: ubuntu-latest
-    environment: ${{ (inputs.phase || 'all') == 'all' && 'tier1-approval' || '' }}
+    environment: tier1-approval
     steps:
       - run: echo "Tier 1 released"
 
   eu:
     name: Ireland (eu-west-1)
-    needs: [tier1_gate]
+    needs: [prepare, tier1_gate]
+    if: &tier1_region ${{ !cancelled() && needs.prepare.result == 'success' && (inputs.phase == 'tier1' || needs.tier1_gate.result == 'success') }}
     runs-on: ubuntu-latest
     steps:
       - name: Deploy
@@ -141,7 +156,8 @@ jobs:
 
   us:
     name: US East (us-east-1)
-    needs: [tier1_gate]
+    needs: [prepare, tier1_gate]
+    if: *tier1_region
     runs-on: ubuntu-latest
     steps:
       - name: Deploy
@@ -152,6 +168,7 @@ jobs:
   e2e_tier1:
     name: E2E (Tier 1)
     needs: [eu, us]
+    if: *needs_succeeded
     runs-on: ubuntu-latest
     steps:
       - run: echo "E2E placeholder - passing"
