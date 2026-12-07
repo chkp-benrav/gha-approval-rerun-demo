@@ -23,7 +23,7 @@ jobs:
         run: |
           echo "stage ${{ matrix.service }}"
           sleep 5
-          if [ "${{ matrix.service }}" = "${{ inputs.fail_stage }}" ]; then
+          if [ "${{ matrix.service }}" = "${{ inputs.fail_stage }}" ] && [ "${{ github.run_attempt }}" = "1" ]; then
             echo "forced stage failure"; exit 1
           fi
 

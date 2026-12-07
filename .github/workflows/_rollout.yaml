@@ -21,7 +21,7 @@ jobs:
         run: |
           echo "stage ${{ inputs.service }}"
           sleep 5
-          if [ "${{ inputs.service }}" = "${{ inputs.fail_stage }}" ]; then
+          if [ "${{ inputs.service }}" = "${{ inputs.fail_stage }}" ] && [ "${{ github.run_attempt }}" = "1" ]; then
             echo "forced stage failure"; exit 1
           fi
 
