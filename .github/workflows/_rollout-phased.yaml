@@ -1,0 +1,157 @@
+name: _rollout-phased
+
+on:
+  workflow_call:
+    inputs:
+      service:
+        type: string
+        required: true
+      target:
+        type: string
+        required: true
+      image_tag:
+        type: string
+        required: false
+        default: ''
+      phase:
+        type: string
+        required: false
+        default: all
+
+jobs:
+  image:
+    name: "Deploying ${{ inputs.service }}:${{ inputs.image_tag }}"
+    if: ${{ contains(fromJSON('["all","stage"]'), inputs.phase || 'all') }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Deploying ${{ inputs.service }}"
+
+  stg:
+    name: Stage
+    needs: [image]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy staging
+        run: |
+          sleep 5
+          if [ "${{ github.run_attempt }}" = "1" ] && [ $((RANDOM % 100)) -lt 15 ]; then echo "random stage failure"; exit 1; fi
+
+  e2e:
+    name: E2E
+    needs: [stg]
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "E2E placeholder - passing"
+
+  tier2_gate:
+    name: Tier 2 Gate
+    needs: [e2e]
+    if: ${{ !cancelled() && inputs.target == 'prod' && (inputs.phase == 'tier2' || ((inputs.phase || 'all') == 'all' && needs.e2e.result == 'success')) }}
+    runs-on: ubuntu-latest
+    environment: ${{ (inputs.phase || 'all') == 'all' && 'tier2-approval' || '' }}
+    steps:
+      - run: echo "Tier 2 released"
+
+  in:
+    name: India (ap-south-1)
+    needs: [tier2_gate]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy
+        run: |
+          sleep 5
+          if [ "${{ github.run_attempt }}" = "1" ] && [ $((RANDOM % 100)) -lt 15 ]; then echo "random failure"; exit 1; fi
+
+  ca:
+    name: Canada (ca-central-1)
+    needs: [tier2_gate]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy
+        run: |
+          sleep 5
+          if [ "${{ github.run_attempt }}" = "1" ] && [ $((RANDOM % 100)) -lt 15 ]; then echo "random failure"; exit 1; fi
+
+  au:
+    name: Australia (ap-southeast-2)
+    needs: [tier2_gate]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy
+        run: |
+          sleep 5
+          if [ "${{ github.run_attempt }}" = "1" ] && [ $((RANDOM % 100)) -lt 15 ]; then echo "random failure"; exit 1; fi
+
+  uk:
+    name: United Kingdom (eu-west-2)
+    needs: [tier2_gate]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy
+        run: |
+          sleep 5
+          if [ "${{ github.run_attempt }}" = "1" ] && [ $((RANDOM % 100)) -lt 15 ]; then echo "random failure"; exit 1; fi
+
+  sg:
+    name: Singapore (ap-southeast-1)
+    needs: [tier2_gate]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy
+        run: |
+          sleep 5
+          if [ "${{ github.run_attempt }}" = "1" ] && [ $((RANDOM % 100)) -lt 15 ]; then echo "random failure"; exit 1; fi
+
+  # Non-blocking: kr is not in e2e_tier2's needs, so a failing Seoul does not block Tier 1.
+  kr:
+    name: South Korea (ap-northeast-2)
+    needs: [tier2_gate]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy
+        run: |
+          sleep 5
+          if [ "${{ github.run_attempt }}" = "1" ] && [ $((RANDOM % 100)) -lt 50 ]; then echo "random failure"; exit 1; fi
+
+  e2e_tier2:
+    name: E2E (Tier 2)
+    needs: [in, ca, au, uk, sg]
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "E2E placeholder - passing"
+
+  tier1_gate:
+    name: Tier 1 Gate
+    needs: [e2e_tier2]
+    if: ${{ !cancelled() && (inputs.phase == 'tier1' || ((inputs.phase || 'all') == 'all' && needs.e2e_tier2.result == 'success')) }}
+    runs-on: ubuntu-latest
+    environment: ${{ (inputs.phase || 'all') == 'all' && 'tier1-approval' || '' }}
+    steps:
+      - run: echo "Tier 1 released"
+
+  eu:
+    name: Ireland (eu-west-1)
+    needs: [tier1_gate]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy
+        run: |
+          sleep 5
+          if [ "${{ github.run_attempt }}" = "1" ] && [ $((RANDOM % 100)) -lt 15 ]; then echo "random failure"; exit 1; fi
+
+  us:
+    name: US East (us-east-1)
+    needs: [tier1_gate]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy
+        run: |
+          sleep 5
+          if [ "${{ github.run_attempt }}" = "1" ] && [ $((RANDOM % 100)) -lt 15 ]; then echo "random failure"; exit 1; fi
+
+  e2e_tier1:
+    name: E2E (Tier 1)
+    needs: [eu, us]
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "E2E placeholder - passing"

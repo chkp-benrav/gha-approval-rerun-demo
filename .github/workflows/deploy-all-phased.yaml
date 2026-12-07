@@ -1,0 +1,172 @@
+name: deploy-all-phased
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'stage = staging + E2E only; prod = full rollout'
+        required: true
+        type: choice
+        options:
+          - stage
+          - prod
+        default: prod
+
+concurrency:
+  group: deploy-all-phased-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  RUN_JOBS_API: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/jobs?filter=latest&per_page=100
+
+jobs:
+  list:
+    name: Resolve service list
+    runs-on: ubuntu-latest
+    outputs:
+      services: ${{ steps.svc.outputs.services }}
+      tag: ${{ steps.svc.outputs.tag }}
+    steps:
+      - id: svc
+        run: |
+          echo 'services=["svc-a","svc-b","svc-c","svc-d"]' >> "$GITHUB_OUTPUT"
+          echo "tag=master-${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
+
+  stage:
+    name: ${{ matrix.service }}
+    needs: [list]
+    strategy:
+      fail-fast: false
+      matrix:
+        service: ${{ fromJson(needs.list.outputs.services) }}
+    uses: ./.github/workflows/_rollout-phased.yaml
+    with:
+      service: ${{ matrix.service }}
+      target: ${{ inputs.target }}
+      phase: stage
+      image_tag: ${{ needs.list.outputs.tag }}
+
+  tier2_gate:
+    name: Tier 2 Gate
+    needs: [list, stage]
+    if: ${{ !cancelled() && inputs.target == 'prod' && needs.stage.result == 'success' }}
+    runs-on: ubuntu-latest
+    environment: tier2-approval
+    outputs:
+      tags: ${{ steps.pin.outputs.tags }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SERVICES: ${{ needs.list.outputs.services }}
+    steps:
+      - name: Pin each service's staged tag
+        id: pin
+        run: |
+          set -euo pipefail
+          tags=$(gh api --paginate "$RUN_JOBS_API" \
+            --jq '.jobs[] | select(.conclusion == "success") | .name' | jq -Rsc --argjson svcs "$SERVICES" '
+              [ split("\n")[] | select(contains(" / Deploying ")) | split(" / Deploying ")
+                | select(.[0] as $s | $svcs | index($s)) | {(.[0]): (.[1] | split(":") | last)} ] | add // {}')
+          missing=$(jq -c --argjson tags "$tags" '[ .[] | select($tags[.] == null) ]' <<< "$SERVICES")
+          if [ "$missing" != '[]' ]; then
+            echo "::error::No staged tag found for: ${missing}"
+            exit 1
+          fi
+          echo "tags=${tags}" >> "$GITHUB_OUTPUT"
+          echo "Tier 2 approved: ${tags}"
+
+  tier2:
+    name: ${{ matrix.service }}
+    needs: [list, tier2_gate]
+    strategy:
+      fail-fast: false
+      matrix:
+        service: ${{ fromJson(needs.list.outputs.services) }}
+    uses: ./.github/workflows/_rollout-phased.yaml
+    with:
+      service: ${{ matrix.service }}
+      target: ${{ inputs.target }}
+      phase: tier2
+      image_tag: ${{ fromJSON(needs.tier2_gate.outputs.tags)[matrix.service] }}
+
+  tier2_check:
+    name: Tier 2 E2E passed
+    needs: [list, tier2]
+    if: ${{ !cancelled() && needs.tier2.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SERVICES: ${{ needs.list.outputs.services }}
+    steps:
+      - name: Every service passed E2E (Tier 2)
+        run: |
+          set -euo pipefail
+          passed=$(gh api --paginate "$RUN_JOBS_API" \
+            --jq '.jobs[] | select(.name | endswith(" / E2E (Tier 2)")) | select(.conclusion == "success")
+                  | .name | split(" / ")[0]' | jq -Rsc 'split("\n") | map(select(. != ""))')
+          missing=$(jq -c --argjson passed "$passed" '[ .[] | select(($passed | index(.)) | not) ]' <<< "$SERVICES")
+          if [ "$missing" != '[]' ]; then
+            echo "::error::Tier 2 E2E did not pass for: ${missing} - re-run failed jobs once the run finishes"
+            exit 1
+          fi
+          echo "Tier 2 E2E passed for every service"
+
+  tier1_gate:
+    name: Tier 1 Gate
+    needs: [tier2_check]
+    runs-on: ubuntu-latest
+    environment: tier1-approval
+    steps:
+      - run: echo "Tier 1 approved - releasing EU, US for every service"
+
+  tier1:
+    name: ${{ matrix.service }}
+    needs: [list, tier2_gate, tier1_gate]
+    strategy:
+      fail-fast: false
+      matrix:
+        service: ${{ fromJson(needs.list.outputs.services) }}
+    uses: ./.github/workflows/_rollout-phased.yaml
+    with:
+      service: ${{ matrix.service }}
+      target: ${{ inputs.target }}
+      phase: tier1
+      image_tag: ${{ fromJSON(needs.tier2_gate.outputs.tags)[matrix.service] }}
+
+  summary:
+    name: Summary
+    needs: [list, stage, tier2_gate, tier2, tier2_check, tier1_gate, tier1]
+    if: ${{ always() && needs.list.result == 'success' }}
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SERVICES: ${{ needs.list.outputs.services }}
+      TARGET: ${{ inputs.target }}
+      T2_GATE: ${{ needs.tier2_gate.result }}
+      T2_CHECK: ${{ needs.tier2_check.result }}
+      T1_GATE: ${{ needs.tier1_gate.result }}
+    steps:
+      - name: Results table
+        run: |
+          set -euo pipefail
+          jobs=$(gh api --paginate "$RUN_JOBS_API" --jq '.jobs[] | {name, conclusion}' | jq -s '.')
+          {
+            echo "## Deploy ALL phased (stub) — ${TARGET}"
+            echo ""
+            echo "- **Tier 2 gate:** ${T2_GATE}"
+            echo "- **Tier 2 E2E check:** ${T2_CHECK}"
+            echo "- **Tier 1 gate:** ${T1_GATE}"
+            echo ""
+            echo "| Service | Result | Failed jobs |"
+            echo "| --- | --- | --- |"
+            for svc in $(jq -r '.[]' <<<"$SERVICES"); do
+              svc_jobs=$(jq -c --arg s "$svc" '[ .[] | select(.name == $s or (.name | startswith($s + " / "))) ]' <<<"$jobs")
+              result=$(jq -r 'if length == 0 then "unknown" elif any(.conclusion == "failure") then "fail"
+                elif any(.conclusion == "cancelled") then "cancelled" elif all(.conclusion == "skipped") then "skipped" else "pass" end' <<<"$svc_jobs")
+              failed=$(jq -r '[ .[] | select(.conclusion == "failure") | .name ] | join(", ")' <<<"$svc_jobs")
+              echo "| ${svc} | ${result} | ${failed:-–} |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
