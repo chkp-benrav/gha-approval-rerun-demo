@@ -66,10 +66,15 @@ jobs:
         id: pin
         run: |
           set -euo pipefail
-          tags=$(gh api --paginate "$RUN_JOBS_API" \
-            --jq '.jobs[] | select(.conclusion == "success") | .name' | jq -Rsc --argjson svcs "$SERVICES" '
+          # Retried: a failure here (e.g. a GitHub 5xx) comes after the approval and would need a new one.
+          for attempt in 1 2 3 4 5; do
+            names=$(gh api --paginate "$RUN_JOBS_API" --jq '.jobs[] | select(.conclusion == "success") | .name') && break
+            [ "$attempt" = 5 ] && exit 1
+            sleep $((attempt * 10))
+          done
+          tags=$(jq -Rsc --argjson svcs "$SERVICES" '
               [ split("\n")[] | select(contains(" / Deploying ")) | split(" / Deploying ")
-                | select(.[0] as $s | $svcs | index($s)) | {(.[0]): (.[1] | split(":") | last)} ] | add // {}')
+                | select(.[0] as $s | $svcs | index($s)) | {(.[0]): (.[1] | split(":") | last)} ] | add // {}' <<< "$names")
           missing=$(jq -c --argjson tags "$tags" '[ .[] | select($tags[.] == null) ]' <<< "$SERVICES")
           if [ "$missing" != '[]' ]; then
             echo "::error::No staged tag found for: ${missing}"
