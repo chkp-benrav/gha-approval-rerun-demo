@@ -165,7 +165,11 @@ jobs:
       - name: Results table
         run: |
           set -euo pipefail
-          jobs=$(gh api --paginate "$RUN_JOBS_API" --jq '.jobs[] | {name, conclusion}' | jq -s '.')
+          for attempt in 1 2 3 4 5; do
+            jobs=$(gh api --paginate "$RUN_JOBS_API" --jq '.jobs[] | {name, conclusion}' | jq -s '.') && break
+            [ "$attempt" = 5 ] && exit 1
+            sleep $((attempt * 10))
+          done
           {
             echo "## Deploy ALL phased (stub) — ${TARGET}"
             echo ""
