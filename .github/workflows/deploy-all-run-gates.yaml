@@ -1,0 +1,60 @@
+name: deploy-all-run-gates
+
+on:
+  workflow_dispatch:
+    inputs:
+      fail_leg:
+        description: 'Leg that exits 1, as "service / region"'
+        type: string
+        default: 'svc-b / uk'
+
+jobs:
+  stage:
+    strategy:
+      matrix:
+        service: [svc-a, svc-b, svc-c]
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "stage ${{ matrix.service }}" && sleep 5
+
+  tier2_gate:
+    needs: stage
+    runs-on: ubuntu-latest
+    environment: tier2-approval
+    steps:
+      - run: echo "tier2 approved for the whole run"
+
+  tier2:
+    needs: tier2_gate
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [svc-a, svc-b, svc-c]
+        region: [in, uk, sg]
+    runs-on: ubuntu-latest
+    steps:
+      - name: leg
+        run: |
+          echo "${{ matrix.service }} / ${{ matrix.region }}"
+          sleep 5
+          if [ "${{ matrix.service }} / ${{ matrix.region }}" = "${{ inputs.fail_leg }}" ]; then
+            echo "forced failure"; exit 1
+          fi
+
+  tier1_gate:
+    needs: tier2
+    runs-on: ubuntu-latest
+    environment: tier1-approval
+    steps:
+      - run: echo "tier1 approved for the whole run"
+
+  tier1:
+    needs: tier1_gate
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [svc-a, svc-b, svc-c]
+        region: [eu, us]
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "${{ matrix.service }} / ${{ matrix.region }}" && sleep 5

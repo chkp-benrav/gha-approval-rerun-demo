@@ -1,0 +1,20 @@
+name: deploy-all-current
+
+on:
+  workflow_dispatch:
+    inputs:
+      fail_leg:
+        description: 'Leg that exits 1, as "service / region"'
+        type: string
+        default: 'svc-b / uk'
+
+jobs:
+  rollout:
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [svc-a, svc-b, svc-c]
+    uses: ./.github/workflows/_rollout.yaml
+    with:
+      service: ${{ matrix.service }}
+      fail_leg: ${{ inputs.fail_leg }}
