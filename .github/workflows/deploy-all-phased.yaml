@@ -118,7 +118,7 @@ jobs:
             sleep $((attempt * 10))
           done
           passed=$(jq -Rsc 'split("\n") | map(select(. != ""))' <<< "$names")
-          missing=$(jq -c --argjson passed "$passed" '[ .[] | select(($passed | index(.)) | not) ]' <<< "$SERVICES")
+          missing=$(jq -c --argjson passed "$passed" '[ .[] | select(IN($passed[]) | not) ]' <<< "$SERVICES")
           if [ "$missing" != '[]' ]; then
             echo "::error::Tier 2 E2E did not pass for: ${missing} - re-run failed jobs once the run finishes"
             exit 1
